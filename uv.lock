@@ -1135,6 +1135,7 @@ dependencies = [
     { name = "opencc-python-reimplemented" },
     { name = "pyannote-audio" },
     { name = "soundfile" },
+    { name = "torch" },
 ]
 
 [package.dev-dependencies]
@@ -1149,6 +1150,7 @@ requires-dist = [
     { name = "opencc-python-reimplemented" },
     { name = "pyannote-audio", specifier = ">=4.0" },
     { name = "soundfile" },
+    { name = "torch", specifier = "<2.15" },
 ]
 
 [package.metadata.requires-dev]

@@ -9,6 +9,9 @@ dependencies = [
   "mlx-qwen3-asr[aligner]",
   "mlx-whisper",
   "pyannote.audio>=4.0",
+  # torch 2.15 的 MPS 用到 macOS 14 沒有的 API，區分說話者時會直接崩潰。
+  # uv tool install 不看 uv.lock，所以要在這裡限制；升級 macOS 後再放寬。
+  "torch<2.15",
   "soundfile",
   "opencc-python-reimplemented",
 ]

@@ -15,7 +15,7 @@ from m2t.diarize import diarize
 from m2t.export import write_all
 from m2t.fetch import check_tools, is_url, prepare_audio, slugify
 from m2t.merge import assign_speakers, build_segments, smooth_speakers
-from m2t.models import Transcript, Word
+from m2t.models import Transcript, Turn, Word
 from m2t.postprocess import detect_languages, to_traditional
 
 
@@ -28,6 +28,17 @@ def parse_mapping(s: str | None) -> dict[str, str]:
         return {}
     pairs = (p.split("=", 1) for p in s.split(",") if "=" in p)
     return {k.strip(): v.strip() for k, v in pairs}
+
+
+def build_transcript(words: list[Word], turns: list[Turn] | None, meta: dict, names: dict[str, str]) -> Transcript:
+    """turns 為 None 代表沒有區分說話者。"""
+    segments = to_traditional(build_segments(smooth_speakers(assign_speakers(words, turns or []))))
+    speaker_ids = list(dict.fromkeys(s.speaker for s in segments if s.speaker))
+    return Transcript(
+        meta={**meta, "language": detect_languages(" ".join(s.text for s in segments)), "diarized": turns is not None},
+        speakers={sid: names.get(sid, sid) for sid in speaker_ids},
+        segments=segments,
+    )
 
 
 def run(args: argparse.Namespace) -> Path:
@@ -43,29 +54,23 @@ def run(args: argparse.Namespace) -> Path:
     asr = get_engine(args.engine)(wav, args.lang)
     log(f"   {len(asr.words)} 個字詞")
 
-    turns = None
+    names = parse_mapping(args.speakers)
+    meta = {"title": title, "source": args.source, "duration": round(duration, 2), "engine": args.engine}
+    # 先存純文字：區分說話者若失敗（GPU 崩潰會直接結束程式，無法攔截），轉錄結果仍在
+    transcript = build_transcript(asr.words, None, meta, names)
+    write_all(transcript, out_dir)
+
     if not args.no_diarize:
+        log(f"💾 文字已先存到 {out_dir}")
         log("👥 區分說話者…")
         turns = diarize(wav, args.num_speakers, args.min_speakers, args.max_speakers)
-
-    words = smooth_speakers(assign_speakers(asr.words, turns or []))
-    segments = build_segments(words)
-    segments = to_traditional(segments)
-    language = detect_languages(" ".join(s.text for s in segments))
-
-    speaker_ids = list(dict.fromkeys(s.speaker for s in segments if s.speaker))
-    names = parse_mapping(args.speakers)
-    transcript = Transcript(
-        meta={"title": title, "source": args.source, "language": language,
-              "duration": round(duration, 2), "engine": args.engine, "diarized": turns is not None},
-        speakers={sid: names.get(sid, sid) for sid in speaker_ids},
-        segments=segments,
-    )
-    write_all(transcript, out_dir)
+        if turns is not None:
+            transcript = build_transcript(asr.words, turns, meta, names)
+            write_all(transcript, out_dir)
 
     shutil.rmtree(tmp_dir, ignore_errors=True)
     log(f"✅ 完成，耗時 {time.time() - started:.0f} 秒（音訊 {duration:.0f} 秒），"
-        f"{len(speaker_ids)} 位說話者 → {out_dir}")
+        f"{len(transcript.speakers)} 位說話者 → {out_dir}")
     return out_dir
 
 

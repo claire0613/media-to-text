@@ -1,6 +1,8 @@
 import json
 from pathlib import Path
 
+import pytest
+
 from m2t import cli
 from m2t.asr.base import ASRResult
 from m2t.models import Turn, Word
@@ -74,3 +76,33 @@ def test_replace_in_words_handles_length_change():
     from m2t.cli import replace_in_words
     words = [Word("明", 0, 1), Word("強", 1, 2), Word("那", 2, 3)]
     assert [w.text for w in replace_in_words(words, {"明強": "冥想練習"})] == ["冥想練習", "", "那"]
+
+
+def test_text_is_saved_before_diarization_starts(monkeypatch, tmp_path):
+    _fake_pipeline(monkeypatch, tmp_path)
+    out = tmp_path / "out"
+    seen = {}
+
+    def spy(*a, **k):
+        seen["txt"] = (out / "transcript.txt").read_text(encoding="utf-8") if (out / "transcript.txt").exists() else None
+        return [Turn("SPEAKER_1", 0, 2), Turn("SPEAKER_2", 2, 4)]
+
+    monkeypatch.setattr(cli, "diarize", spy)
+    cli.main(["x.m4a", "-o", str(out)])
+    assert seen["txt"] == "軟體 OK\n"  # 尚無說話者，停頓未超過 1.5 秒故為同一段
+    assert (out / "transcript.txt").read_text(encoding="utf-8") == "SPEAKER_1：軟體\nSPEAKER_2：OK\n"
+
+
+def test_text_survives_diarization_failure(monkeypatch, tmp_path):
+    _fake_pipeline(monkeypatch, tmp_path)
+
+    def boom(*a, **k):
+        raise RuntimeError("GPU error")
+
+    monkeypatch.setattr(cli, "diarize", boom)
+    out = tmp_path / "out"
+    with pytest.raises(RuntimeError):
+        cli.main(["x.m4a", "-o", str(out)])
+    data = json.loads((out / "transcript.json").read_text(encoding="utf-8"))
+    assert [s["text"] for s in data["segments"]] == ["軟體 OK"]
+    assert data["meta"]["diarized"] is False
